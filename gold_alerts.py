@@ -126,6 +126,7 @@ EN_STAR = True
 EN_DR_SS = True                    # Double rejection + Shooting star (SELL)
 EN_DR_ENG = True                   # Double rejection + Bullish engulf (BUY)
 EN_INV_HAM = False             # Inverted hammer: BUY, long upper wick after a bearish candle
+EN_INV_SELL = True             # Inverted hammer (SELL): same candle, taken as a SELL (to test which way works better)
 EN_HAM_AUTO = True            # Hammer / Shooting star: the bias picks the candle (works also when USE_BIAS is False)
 
 # ---- 4) Trade
@@ -153,7 +154,7 @@ MAX_TRADE_BARS = 200
 _TUNABLE = ["SWING_MODE", "COUNTER_TRADES", "USE_4H15", "USE_4H_ONLY", "USE_15_ONLY", "PV_MODE", "AUTO_MIN_TR", "EN_DR_SS", "EN_DR_ENG", "DAILY_SWING", "H4_SWING", "M15_SWING", "USE_BIAS", "BIAS_RULE", "WICK_ZONES", "LEFT_BARS", "RIGHT_BARS",
             "MIN_TOUCHES", "SPACING_HRS", "WINDOW_DAYS", "MAX_PIPS_MID", "MERGE_PIPS", "WICK_PCT", "INC_ENGULF",
             "TOL_PIPS", "SWEEP_PIPS", "MIN_GAP", "MAX_GAP", "MUST_LEAVE", "CHAIN_REJ", "EN_SINGLE", "EN_DOUBLE",
-            "EN_ENGULF", "EN_DOJI", "EN_HAMMER", "EN_STAR", "EN_HAM_AUTO", "EN_INV_HAM", "SL_1H", "SL_2H", "SL_4H", "TP_1H", "TP_2H", "TP_4H", "PTS_A", "PTS_B", "PTS_C", "PTS_D", "PTS_E", "THR_APLUS", "THR_A", "THR_BPLUS", "THR_B", "THR_CPLUS", "SL_PIPS", "TP1_PIPS", "BE_PIPS", "BE_MOVE", "TP_PIPS",
+            "EN_ENGULF", "EN_DOJI", "EN_HAMMER", "EN_STAR", "EN_HAM_AUTO", "EN_INV_HAM", "EN_INV_SELL", "SL_1H", "SL_2H", "SL_4H", "TP_1H", "TP_2H", "TP_4H", "PTS_A", "PTS_B", "PTS_C", "PTS_D", "PTS_E", "THR_APLUS", "THR_A", "THR_BPLUS", "THR_B", "THR_CPLUS", "SL_PIPS", "TP1_PIPS", "BE_PIPS", "BE_MOVE", "TP_PIPS",
             "EXTEND_TP", "TP_MAX_PIPS", "OPEN_NOTICE", "TRACK_TRADES", "TP_STEP_PIPS", "WAIT_CANDLE_SEC", "TP_BUF_PIPS", "BLOCK_SKIP", "ONE_AT_A_TIME", "MAX_TRADE_BARS"]
 for _n in _TUNABLE:
     _v = os.environ.get(_n, "").strip()
@@ -842,10 +843,11 @@ def scan(chart, zones, allow_l, allow_s, F, now, bias_dir=None, tf_min=15, ctr_l
         t_star_s = EN_STAR and F["star"][i]
         bd_i = bias_dir[i] if bias_dir else 0
         t_inv_l = EN_INV_HAM and F["inv"][i]
+        t_inv_s = EN_INV_SELL and F["inv"][i]
         t_auto_l = EN_HAM_AUTO and F["ham"][i] and bd_i != -1
         t_auto_s = EN_HAM_AUTO and F["star"][i] and bd_i != 1
         any_trig = (F["bullRej"][i] or F["bearRej"][i] or t_eng_l or t_eng_s or t_doji or t_ham_l or t_star_s
-                    or t_inv_l or t_auto_l or t_auto_s or t_eng_lc or t_ss_c)
+                    or t_inv_l or t_inv_s or t_auto_l or t_auto_s or t_eng_lc or t_ss_c)
         if not any_trig:
             continue
 
@@ -859,7 +861,7 @@ def scan(chart, zones, allow_l, allow_s, F, now, bias_dir=None, tf_min=15, ctr_l
             w_star = (t_star_s or t_ss_c) if rk == 1 else False
             w_dbl = (dbl_l if rk == 0 else dbl_s) and is_rej
             w_auto = t_auto_l if rk == 0 else t_auto_s
-            w_inv = t_inv_l if rk == 0 else False
+            w_inv = t_inv_l if rk == 0 else t_inv_s
             if not (w_sgl or w_eng or w_doj or w_ham or w_star or w_dbl or w_auto or w_inv):
                 continue
 
@@ -908,7 +910,7 @@ def scan(chart, zones, allow_l, allow_s, F, now, bias_dir=None, tf_min=15, ctr_l
                 if w_auto and tap_n and not (w_ham if rk == 0 else w_star):
                     nm += (" + " if nm else "") + ("Hammer" if rk == 0 else "Shooting star")
                 if w_inv and tap_n:
-                    nm += (" + " if nm else "") + "Inverted hammer"
+                    nm += (" + " if nm else "") + ("Inverted hammer" if rk == 0 else "Inverted hammer (SELL)")
                 if w_ham and tap_n:
                     nm += (" + " if nm else "") + "Hammer"
                 if w_star and tap_n:
