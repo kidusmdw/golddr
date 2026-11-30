@@ -96,7 +96,9 @@ M15_SWING = 2                      # swing length of the 15m bias (Manual mode)
 # ---- 2) Zones (KD logic)
 PIP_SIZE = 0.1                     # XAU on OANDA: 1 pip = $0.10  (100 pips = $10)
 WICK_ZONES = True                  # False = body rejection on S/R (KD), True = weak / wick rejection
-PV_MODE = "Manual"                 # zone pivots: "Manual" = LEFT/RIGHT bars below | "Automatic" = test 2/2, 3/3, 4/4, 5/5 and keep the best win rate
+PV_MODE = "Automatic"              # zone pivots: "Manual" = LEFT/RIGHT bars below | "Automatic" = test 2/2, 3/3, 4/4, 5/5 and keep the best win rate
+AUTO_DAILY = True                  # Automatic: do the 4-way test ONCE A DAY, keep the winner all day and send the result on Telegram
+AUTO_HOUR = 6                      # the daily test runs on the first check after this hour (your time, DISPLAY_UTC_OFFSET_HOURS)
 LEFT_BARS = 4
 RIGHT_BARS = 4
 AUTO_MIN_TR = 5                    # Automatic pivots: minimum closed trades for a setting to count
@@ -126,7 +128,7 @@ EN_STAR = True
 EN_DR_SS = True                    # Double rejection + Shooting star (SELL)
 EN_DR_ENG = True                   # Double rejection + Bullish engulf (BUY)
 EN_INV_HAM = False             # Inverted hammer: BUY, long upper wick after a bearish candle
-EN_INV_SELL = False             # Inverted hammer (SELL): same candle, taken as a SELL (to test which way works better)
+EN_INV_SELL = True             # Inverted hammer (SELL): same candle, taken as a SELL (to test which way works better)
 EN_HAM_AUTO = True            # Hammer / Shooting star: the bias picks the candle (works also when USE_BIAS is False)
 
 # ---- 4) Trade
@@ -151,7 +153,7 @@ MAX_TRADE_BARS = 200
 
 # ---- Any setting above can be changed WITHOUT editing this file: set an environment variable with the same name
 # (on GitHub: repo Settings > Secrets and variables > Actions > Variables tab > New repository variable).
-_TUNABLE = ["SWING_MODE", "COUNTER_TRADES", "USE_4H15", "USE_4H_ONLY", "USE_15_ONLY", "PV_MODE", "AUTO_MIN_TR", "EN_DR_SS", "EN_DR_ENG", "DAILY_SWING", "H4_SWING", "M15_SWING", "USE_BIAS", "BIAS_RULE", "WICK_ZONES", "LEFT_BARS", "RIGHT_BARS",
+_TUNABLE = ["SWING_MODE", "COUNTER_TRADES", "USE_4H15", "USE_4H_ONLY", "USE_15_ONLY", "PV_MODE", "AUTO_DAILY", "AUTO_HOUR", "AUTO_MIN_TR", "EN_DR_SS", "EN_DR_ENG", "DAILY_SWING", "H4_SWING", "M15_SWING", "USE_BIAS", "BIAS_RULE", "WICK_ZONES", "LEFT_BARS", "RIGHT_BARS",
             "MIN_TOUCHES", "SPACING_HRS", "WINDOW_DAYS", "MAX_PIPS_MID", "MERGE_PIPS", "WICK_PCT", "INC_ENGULF",
             "TOL_PIPS", "SWEEP_PIPS", "MIN_GAP", "MAX_GAP", "MUST_LEAVE", "CHAIN_REJ", "EN_SINGLE", "EN_DOUBLE",
             "EN_ENGULF", "EN_DOJI", "EN_HAMMER", "EN_STAR", "EN_HAM_AUTO", "EN_INV_HAM", "EN_INV_SELL", "SL_1H", "SL_2H", "SL_4H", "TP_1H", "TP_2H", "TP_4H", "PTS_A", "PTS_B", "PTS_C", "PTS_D", "PTS_E", "THR_APLUS", "THR_A", "THR_BPLUS", "THR_B", "THR_CPLUS", "SL_PIPS", "TP1_PIPS", "BE_PIPS", "BE_MOVE", "TP_PIPS",
@@ -1059,7 +1061,7 @@ def build_zones(chart, agg, last_idx, now, tf_min, left, right):
     return rebuild_valid(Lv, tf_min), len(Lv.hi)
 
 
-def analyze(bars, h1, tf_min, now, m15=None):
+def analyze(bars, h1, tf_min, now, m15=None, pick=None, force_auto=False):
     chart = Chart(bars)
     n = len(chart.t)
     tf_sec = tf_min * 60
@@ -1105,9 +1107,16 @@ def analyze(bars, h1, tf_min, now, m15=None):
 
     F = candle_flags(chart)
     auto_txt = ""
-    if PV_MODE == "Automatic":
+    auto_info = None
+    if PV_MODE == "Automatic" and AUTO_DAILY and pick in (2, 3, 4, 5) and not force_auto:
+        # today's winner (found by the daily test): one single scan, nothing else to calculate
+        zones, nlv = build_zones(chart, agg, last_idx, now, tf_min, pick, pick)
+        trades, st = scan(chart, zones, allow_l, allow_s, F, now, bias_dir, tf_min, ctr_l, ctr_s)
+        auto_txt = "using %d/%d (daily pick)" % (pick, pick)
+    elif PV_MODE == "Automatic":
         best = None
         parts = []
+        detail = []
         for N in (2, 3, 4, 5):
             zN, nlv = build_zones(chart, agg, last_idx, now, tf_min, N, N)
             trN, stN = scan(chart, zN, allow_l, allow_s, F, now, bias_dir, tf_min, ctr_l, ctr_s)
@@ -1115,19 +1124,21 @@ def analyze(bars, h1, tf_min, now, m15=None):
             wr = stN["win"] * 100.0 / closed if closed else 0.0
             valid = closed >= AUTO_MIN_TR
             parts.append("%d/%d: %s%s" % (N, N, ("%.0f%% of %d" % (wr, closed)) if closed else "-", "" if valid else "*"))
+            detail.append(dict(n=N, wr=wr, closed=closed, win=stN["win"], loss=stN["loss"], sum_r=stN["sum_r"], valid=valid))
             if valid and (best is None or wr > best[0] or (wr == best[0] and stN["sum_r"] > best[1])):
                 best = (wr, stN["sum_r"], N, zN, nlv, trN, stN)
             if N == 3:
                 fallback = (0, 0, 3, zN, nlv, trN, stN)
-        pick = best if best is not None else fallback
-        _, _, used, zones, nlv, trades, st = pick
+        pick_ = best if best is not None else fallback
+        _, _, used, zones, nlv, trades, st = pick_
         auto_txt = "using %d/%d  ||  %s   (* = fewer than %d trades)" % (used, used, " | ".join(parts), AUTO_MIN_TR)
+        auto_info = dict(used=used, valid=best is not None, detail=detail)
     else:
         zones, nlv = build_zones(chart, agg, last_idx, now, tf_min, LEFT_BARS, RIGHT_BARS)
         trades, st = scan(chart, zones, allow_l, allow_s, F, now, bias_dir, tf_min, ctr_l, ctr_s)
     return dict(chart=chart, zones=zones, trades=trades, stats=st,
                 bias=(d_b[-1], h_b[-1], bias_dir[-1]), bias15=m_b[-1], n_levels=nlv,
-                swing=swing_used, auto=auto_txt)
+                swing=swing_used, auto=auto_txt, auto_info=auto_info)
 
 
 # =============================================================================
@@ -1427,13 +1438,45 @@ def follow_trades(state, b15, now, send=True):
     return sent
 
 
+def auto_day_key(now):
+    """Changes once a day, at AUTO_HOUR (your time)."""
+    return int((now + DISPLAY_UTC_OFFSET_HOURS * 3600 - AUTO_HOUR * 3600) // 86400)
+
+
+def build_auto_message(picks):
+    """picks = [(tf_min, auto_info)]. One Telegram message with the daily winner of every chart."""
+    lines = ["📊 Daily zone-pivot check (XAUUSD)",
+             "Best Left/Right bars by win rate, last %d days. Tested 2/2, 3/3, 4/4, 5/5 on every chart:" % TEST_DAYS, ""]
+    for tf, info in picks:
+        det = info["detail"]
+        w = [d for d in det if d["n"] == info["used"]][0]
+        head = "%s: use %d/%d" % (tf_name(tf), info["used"], info["used"])
+        if info["valid"]:
+            head += "  ->  %.0f%% win (%dW / %dL, %d trades)" % (w["wr"], w["win"], w["loss"], w["closed"])
+        else:
+            head += "  (no setting had %d+ closed trades, default 3/3)" % AUTO_MIN_TR
+        lines.append(head)
+        lines.append("   " + " | ".join("%d/%d: %s" % (d["n"], d["n"], ("%.0f%% of %d" % (d["wr"], d["closed"])) if d["closed"] else "-") + ("" if d["valid"] else "*") for d in det))
+    lines.append("")
+    lines.append("In TradingView set 'Left bars' and 'Right bars' to these values (Zone pivots mode = Manual). The alerts here already use them today.")
+    lines.append("* = fewer than %d trades" % AUTO_MIN_TR)
+    return "\n".join(lines)
+
+
 def run_cycle(state, send=True):
     now, b15, b1h = fetch_fresh(time.time())
     sent = 0
     res15 = None
+    day_key = auto_day_key(now)
+    do_auto = PV_MODE == "Automatic" and AUTO_DAILY and state.get("pv_day") != day_key
+    picks = []
+    pv_pick = state.setdefault("pv_pick", {})
     for tf in TIMEFRAMES:
         bars = chart_bars_for(tf, b15, now, b1h)
-        res = analyze(bars, b1h, tf, now, b15)
+        res = analyze(bars, b1h, tf, now, b15, pick=pv_pick.get(str(tf)), force_auto=do_auto)
+        if do_auto and res.get("auto_info"):
+            pv_pick[str(tf)] = res["auto_info"]["used"]
+            picks.append((tf, res["auto_info"]))
         if tf == 15:
             res15 = res
         last_t = bars[-1][0]
@@ -1455,6 +1498,15 @@ def run_cycle(state, send=True):
             log("%s: candle %s closed, no entry." % (tf_name(tf), fmt_time(last_t)))
         state[str(tf)] = max(prev, last_t)
     sent += follow_trades(state, b15, now, send)
+    if do_auto and picks:
+        msg = build_auto_message(picks)
+        log("DAILY PIVOT CHECK:\n%s" % msg)
+        state["pv_day"] = day_key
+        if send:
+            try:
+                send_telegram(msg)
+            except Exception as e:  # noqa
+                log("could not send the daily pivot message: %s" % e)
     if OPEN_NOTICE and res15 is not None:
         open_t = find_market_open(b15)
         if open_t is not None and open_t > state.get("open_notified", 0):
