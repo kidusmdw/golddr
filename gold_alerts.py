@@ -126,7 +126,7 @@ EN_STAR = True
 EN_DR_SS = True                    # Double rejection + Shooting star (SELL)
 EN_DR_ENG = True                   # Double rejection + Bullish engulf (BUY)
 EN_INV_HAM = False             # Inverted hammer: BUY, long upper wick after a bearish candle
-EN_INV_SELL = True             # Inverted hammer (SELL): same candle, taken as a SELL (to test which way works better)
+EN_INV_SELL = False             # Inverted hammer (SELL): same candle, taken as a SELL (to test which way works better)
 EN_HAM_AUTO = True            # Hammer / Shooting star: the bias picks the candle (works also when USE_BIAS is False)
 
 # ---- 4) Trade
