@@ -1445,9 +1445,12 @@ def auto_day_key(now):
 
 def build_auto_message(picks):
     """picks = [(tf_min, auto_info)]. One Telegram message with the daily winner of every chart."""
+    loaded = min(p[2] for p in picks)
+    days = min(TEST_DAYS, loaded)
     lines = ["📊 Daily zone-pivot check (XAUUSD)",
-             "Best Left/Right bars by win rate, last %d days. Tested 2/2, 3/3, 4/4, 5/5 on every chart:" % TEST_DAYS, ""]
-    for tf, info in picks:
+             "Best Left/Right bars by win rate over the last %d days (candles loaded: %d days, test window setting: %d). Tested 2/2, 3/3, 4/4, 5/5 on every chart:"
+             % (round(days), round(loaded), TEST_DAYS), ""]
+    for tf, info, _d in picks:
         det = info["detail"]
         w = [d for d in det if d["n"] == info["used"]][0]
         head = "%s: use %d/%d" % (tf_name(tf), info["used"], info["used"])
@@ -1476,7 +1479,7 @@ def run_cycle(state, send=True):
         res = analyze(bars, b1h, tf, now, b15, pick=pv_pick.get(str(tf)), force_auto=do_auto)
         if do_auto and res.get("auto_info"):
             pv_pick[str(tf)] = res["auto_info"]["used"]
-            picks.append((tf, res["auto_info"]))
+            picks.append((tf, res["auto_info"], (now - res["chart"].t[0]) / 86400.0))
         if tf == 15:
             res15 = res
         last_t = bars[-1][0]
@@ -1578,7 +1581,9 @@ def print_report(tf, res, bars):
     near = sorted(range(len(vt)), key=lambda i: min(abs(vt[i] - last), abs(vb[i] - last)))[:6]
     for i in sorted(near, key=lambda i: -vt[i]):
         print("   %.2f - %.2f   (%d touches)" % (vb[i], vt[i], vc[i]))
-    print("--- trades in the last %d days (compare with the triangles on TradingView) ---" % TEST_DAYS)
+    loaded_d = (time.time() - res["chart"].t[0]) / 86400.0
+    print("--- trades in the last %d days (candles loaded: %d days, test window setting: %d) - compare with the triangles on TradingView ---"
+          % (round(min(TEST_DAYS, loaded_d)), round(loaded_d), TEST_DAYS))
     names = {0: "open", 2: "TP", -1: "SL", 4: "BE", 3: "expired"}
     for tr in res["trades"]:
         print("%s  %-5s%s [%s (%s)] %-22s entry %.2f  SL %.2f  TP %.2f  -> %s" %
