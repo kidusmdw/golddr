@@ -1677,6 +1677,7 @@ def main():
     ap.add_argument("--test-telegram", action="store_true", help="send a test message")
     ap.add_argument("--find-chat-id", action="store_true", help="print your Telegram chat id")
     ap.add_argument("--test-open", action="store_true", help="send a sample 'market is open' message now")
+    ap.add_argument("--test-pivots", action="store_true", help="run the daily zone-pivot check NOW and send it to Telegram (does not change the saved daily pick)")
     ap.add_argument("--selftest", action="store_true", help="offline test with generated prices")
     a = ap.parse_args()
     if a.selftest:
@@ -1689,6 +1690,21 @@ def main():
         res = analyze(b15, b1h, 15, now, b15)
         send_telegram("(test) " + build_open_message(find_market_open(b15) or b15[-1][0], res, b15[-1][4]))
         print("sent")
+    elif a.test_pivots:
+        now, b15, b1h = fetch_fresh(time.time())
+        picks = []
+        for tf in TIMEFRAMES:
+            bars = chart_bars_for(tf, b15, now, b1h)
+            res = analyze(bars, b1h, tf, now, b15, force_auto=True)
+            if res.get("auto_info"):
+                picks.append((tf, res["auto_info"], (now - res["chart"].t[0]) / 86400.0))
+        if not picks:
+            print("PV_MODE is not Automatic, nothing to test (set PV_MODE=Automatic)")
+        else:
+            msg = build_auto_message(picks)
+            print(msg)
+            send_telegram("(test) " + msg)
+            print("sent")
     elif a.test_telegram:
         send_telegram("✅ GoldDR test message. Telegram alerts work.")
         print("sent")
