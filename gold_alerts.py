@@ -1138,7 +1138,8 @@ def analyze(bars, h1, tf_min, now, m15=None, pick=None, force_auto=False):
         trades, st = scan(chart, zones, allow_l, allow_s, F, now, bias_dir, tf_min, ctr_l, ctr_s)
     return dict(chart=chart, zones=zones, trades=trades, stats=st,
                 bias=(d_b[-1], h_b[-1], bias_dir[-1]), bias15=m_b[-1], n_levels=nlv,
-                swing=swing_used, auto=auto_txt, auto_info=auto_info)
+                swing=swing_used, auto=auto_txt, auto_info=auto_info,
+                bias_hist=(list(chart.t), d_b, h_b, m_b, bias_dir))
 
 
 # =============================================================================
@@ -1564,6 +1565,29 @@ def print_check():
         print_report(tf, res, bars)
 
 
+def print_bias_history(tf, res):
+    """Week by week: share of candles where Daily / 4H / trade bias was Bullish (B), Bearish (R) or none (-).
+    Compare with TradingView (tick 'Tint the chart by trade bias': green = buy only, red = sell only, none = no trade)."""
+    t, d_b, h_b, m_b, td = res["bias_hist"]
+    weeks = {}
+    for i in range(len(t)):
+        k = dt.datetime.fromtimestamp(t[i], tz=dt.timezone.utc).strftime("%Y-%m-%d")
+        wk = dt.datetime.fromtimestamp(t[i], tz=dt.timezone.utc)
+        key = (wk - dt.timedelta(days=wk.weekday())).strftime("%m-%d")
+        w = weeks.setdefault(key, [0, [0, 0, 0], [0, 0, 0], [0, 0, 0]])
+        w[0] += 1
+        for slot, arr in ((1, d_b), (2, h_b), (3, td)):
+            v = arr[i]
+            w[slot][0 if v == 1 else 1 if v == -1 else 2] += 1
+    print("--- bias by week (%s chart): percent of candles  Bullish / Bearish / none  (week starts Monday, UTC) ---" % tf_name(tf))
+    for key in sorted(weeks):
+        n, d, h, x = weeks[key]
+        def f(a):
+            return "%3d/%3d/%3d" % tuple(round(v * 100.0 / n) for v in a)
+        print("   week %s | Daily %s | 4H %s | TRADE BIAS buy/sell/none %s" % (key, f(d), f(h), f(x)))
+    print("--- (trade bias 'none' = Daily and 4H do not agree -> no trade) ---")
+
+
 def print_report(tf, res, bars):
     st = res["stats"]
     vt, vb, vc, vs = res["zones"]
@@ -1582,6 +1606,8 @@ def print_report(tf, res, bars):
     for i in sorted(near, key=lambda i: -vt[i]):
         print("   %.2f - %.2f   (%d touches)" % (vb[i], vt[i], vc[i]))
     loaded_d = (time.time() - res["chart"].t[0]) / 86400.0
+    if tf in (15, 60):
+        print_bias_history(tf, res)
     print("--- trades in the last %d days (candles loaded: %d days, test window setting: %d) - compare with the triangles on TradingView ---"
           % (round(min(TEST_DAYS, loaded_d)), round(loaded_d), TEST_DAYS))
     names = {0: "open", 2: "TP", -1: "SL", 4: "BE", 3: "expired"}
