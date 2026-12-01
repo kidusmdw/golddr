@@ -13,6 +13,10 @@ on:
         description: "Tick this to print the trades the script finds in the history (compare with TradingView)"
         type: boolean
         default: false
+      test_pivots:
+        description: "Tick this to run the daily zone-pivot check NOW and send it to Telegram"
+        type: boolean
+        default: false
       data_source:
         description: "Price feed for this manual run (leave empty to use the saved setting)"
         type: choice
@@ -68,6 +72,20 @@ jobs:
           python gold_alerts.py --test-telegram
           python gold_alerts.py --test-open
 
+      - name: Send the zone-pivot check to Telegram now
+        if: ${{ inputs.test_pivots }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+          DAILY_SWING: ${{ vars.DAILY_SWING }}
+          H4_SWING: ${{ vars.H4_SWING }}
+          USE_BIAS: ${{ vars.USE_BIAS }}
+          BIAS_RULE: ${{ vars.BIAS_RULE }}
+          WICK_ZONES: ${{ vars.WICK_ZONES }}
+          MIN_TOUCHES: ${{ vars.MIN_TOUCHES }}
+        run: python gold_alerts.py --test-pivots
+
       - name: Print the trades found in the history (check mode)
         if: ${{ inputs.run_check }}
         env:
@@ -96,7 +114,7 @@ jobs:
         run: python gold_alerts.py --check
 
       - name: Check for new entries
-        if: ${{ !inputs.send_test && !inputs.run_check }}
+        if: ${{ !inputs.send_test && !inputs.run_check && !inputs.test_pivots }}
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
