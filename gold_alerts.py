@@ -89,8 +89,8 @@ H4_SWING = 4
 USE_BIAS = True                    # tick "Use Daily + 4H bias" (uses BIAS_RULE). False and the other three False = no bias filter
 USE_4H15 = False                   # tick "Use 4H + 15m bias"
 USE_4H_ONLY = False                # tick "Use 4H only bias"
-USE_15_ONLY = False                # tick "Use 15min only bias"
-BIAS_RULE = "Daily + 4H agree"     # "Daily + 4H agree" | "Daily only" | "4H only" | "Daily + 4H + 15m agree" | "15m only" | "4H + 15m"
+USE_15_ONLY = True                # tick "Use 15min only bias"
+BIAS_RULE = "15m only"     # "Daily + 4H agree" | "Daily only" | "4H only" | "Daily + 4H + 15m agree" | "15m only" | "4H + 15m"
 M15_SWING = 2                      # swing length of the 15m bias (Manual mode)
 
 # ---- 2) Zones (KD logic)
@@ -122,15 +122,15 @@ MUST_LEAVE = True
 CHAIN_REJ = False
 EN_SINGLE = False
 EN_DOUBLE = True
-EN_ENGULF = True
+EN_ENGULF = False
 EN_DOJI = False
-EN_HAMMER = True
+EN_HAMMER = False
 EN_STAR = True
 EN_DR_SS = True                    # Double rejection + Shooting star (SELL)
 EN_DR_ENG = True                   # Double rejection + Bullish engulf (BUY)
 EN_INV_HAM = False             # Inverted hammer: BUY, long upper wick after a bearish candle
 EN_INV_SELL = True             # Inverted hammer (SELL): same candle, taken as a SELL (to test which way works better)
-EN_HAM_AUTO = True            # Hammer / Shooting star: the bias picks the candle (works also when USE_BIAS is False)
+EN_HAM_AUTO = False            # Hammer / Shooting star: the bias picks the candle (works also when USE_BIAS is False)
 
 # ---- 4) Trade
 TEST_DAYS = 180
