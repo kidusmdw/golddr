@@ -96,7 +96,7 @@ M15_SWING = 2                      # swing length of the 15m bias (Manual mode)
 # ---- 2) Zones (KD logic)
 PIP_SIZE = 0.1                     # XAU on OANDA: 1 pip = $0.10  (100 pips = $10)
 WICK_ZONES = True                  # False = body rejection on S/R (KD), True = weak / wick rejection
-PV_MODE = "Manual"              # zone pivots: "Manual" = LEFT/RIGHT bars below | "Automatic" = test 2/2, 3/3, 4/4, 5/5 and keep the best win rate
+PV_MODE = "Automatic"              # zone pivots: "Manual" = LEFT/RIGHT bars below | "Automatic" = test 2/2, 3/3, 4/4, 5/5 and keep the best win rate
 AUTO_DAILY = True                  # Automatic: do the 4-way test ONCE A DAY, keep the winner all day and send the result on Telegram
 AUTO_HOUR = 6                      # the daily test runs on the first check after this hour (your time, DISPLAY_UTC_OFFSET_HOURS)
 LEFT_BARS = 4
@@ -314,7 +314,8 @@ def fetch_tradingview(interval_min, n_bars, now):
         u = TV_USERNAME or os.environ.get("TV_USERNAME", "")
         pw = TV_PASSWORD or os.environ.get("TV_PASSWORD", "")
         _TV = TvDatafeed(u, pw) if (u and pw) else TvDatafeed()
-    iv = Interval.in_15_minute if interval_min == 15 else Interval.in_1_hour
+    iv_names = {15: "in_15_minute", 30: "in_30_minute", 60: "in_1_hour", 240: "in_4_hour", 1440: "in_daily"}
+    iv = getattr(Interval, iv_names.get(interval_min, "in_1_hour"))
     for attr in ("ws_timeout", "_TvDatafeed__ws_timeout"):   # TradingView can be slow: wait up to 60 s
         try:
             setattr(_TV, attr, 60)
@@ -400,6 +401,15 @@ def fetch_all(now):
             b1h = drop_open(b1h, 3600, now)
             # 30m chart: use real 30m candles (longer history than 15m candles resampled), like the TradingView 30m chart
             EXTRA.pop(30, None)
+            EXTRA.pop("d", None)
+            if MATCH_TV_CHART and DATA_SOURCE == "tradingview":
+                # long Daily history (years) so the Daily ATR(100) / swing pick is the same as on TradingView
+                try:
+                    bd = fetch_tradingview(1440, 5000, now)
+                    if len(bd) >= 150:
+                        EXTRA["d"] = bd
+                except Exception as e:  # noqa
+                    log("Daily history download failed (the 1H-based Daily candles are used): %s" % e)
             if MATCH_TV_CHART and 30 in TIMEFRAMES:
                 try:
                     if DATA_SOURCE == "twelvedata":
@@ -557,6 +567,64 @@ def aggregate(h1, keyfn, kind, now):
     for name in ("keys", "o", "h", "l", "c", "last_t"):
         setattr(a, name, getattr(a, name)[:done])
     return a
+
+
+DAILY_NOTE = ""
+
+
+def merge_daily_history(a, dly):
+    """Put older real Daily candles (from the feed's own 1D data) in front of the Daily candles built from 1H,
+    so the Daily ATR / swing / bias have years of history like on TradingView.
+    The two sources are compared first (high / low of the overlapping days); if they do not match, nothing is changed."""
+    global DAILY_NOTE
+    if not dly or not a.keys:
+        DAILY_NOTE = "no extra Daily history"
+        return a
+    cur = {k: (h, l) for k, h, l in zip(a.keys, a.h, a.l)}
+    best = None
+    for off in (-1, 0, 1):
+        ok = tot = 0
+        for (t, o, h, l, c) in dly:
+            k = (dt.datetime.fromtimestamp(t, tz=dt.timezone.utc).date().toordinal() + off, 0)
+            if k in cur:
+                tot += 1
+                if abs(cur[k][0] - h) <= 3.0 and abs(cur[k][1] - l) <= 3.0:
+                    ok += 1
+        if tot >= 10 and (best is None or ok > best[0]):
+            best = (ok, tot, off)
+    if best is None or best[0] < 0.7 * best[1]:
+        DAILY_NOTE = "extra Daily history ignored (it does not match the 1H candles: %s)" % (best,)
+        return a
+    off = best[2]
+    first = a.keys[0]
+    older = {}
+    for (t, o, h, l, c) in dly:
+        k = (dt.datetime.fromtimestamp(t, tz=dt.timezone.utc).date().toordinal() + off, 0)
+        if k <= first:
+            older[k] = (o, h, l, c)
+    if not older:
+        DAILY_NOTE = "no extra Daily history"
+        return a
+    b = Agg()
+    b.keys, b.o, b.h, b.l, b.c, b.last_t = [], [], [], [], [], []
+    for k in sorted(older):
+        o, h, l, c = older[k]
+        b.keys.append(k)
+        b.o.append(o)
+        b.h.append(h)
+        b.l.append(l)
+        b.c.append(c)
+        b.last_t.append(bucket_start_ts("d", k) + 86400 - 3600)
+    start = 1 if a.keys[0] in older else 0          # the first 1H-built day may be a partial day: use the real one
+    for i in range(start, len(a.keys)):
+        b.keys.append(a.keys[i])
+        b.o.append(a.o[i])
+        b.h.append(a.h[i])
+        b.l.append(a.l[i])
+        b.c.append(a.c[i])
+        b.last_t.append(a.last_t[i])
+    DAILY_NOTE = "Daily history: %d candles (%d older ones added from the 1D feed, match %d of %d days)" % (len(b.keys), len(older), best[0], best[1])
+    return b
 
 
 # =============================================================================
@@ -1091,6 +1159,8 @@ def analyze(bars, h1, tf_min, now, m15=None, pick=None, force_auto=False):
     agg = {}
     for kind, fn in (("4h", key_4h), ("d", key_d), ("w", key_w)):
         agg[kind] = aggregate(h1, fn, kind, now)
+    if MATCH_TV_CHART and EXTRA.get("d"):
+        agg["d"] = merge_daily_history(agg["d"], EXTRA["d"])
 
     # ---- bias series (Manual or Automatic swing length)
     bias_d = bias_series_mode(agg["d"].h, agg["d"].l, agg["d"].c, DAILY_SWING, 5)
@@ -1160,7 +1230,7 @@ def analyze(bars, h1, tf_min, now, m15=None, pick=None, force_auto=False):
     return dict(chart=chart, zones=zones, trades=trades, stats=st,
                 bias=(d_b[-1], h_b[-1], bias_dir[-1]), bias15=m_b[-1], n_levels=nlv,
                 swing=swing_used, auto=auto_txt, auto_info=auto_info,
-                bias_hist=(list(chart.t), d_b, h_b, m_b, bias_dir))
+                bias_hist=(list(chart.t), d_b, h_b, m_b, bias_dir), agg=agg)
 
 
 # =============================================================================
@@ -1588,6 +1658,33 @@ def print_check():
         print_report(tf, res, bars)
 
 
+def print_daily_debug(res, days=45):
+    """One line per daily candle: OHLC, ATR ratio, the swing length picked, and the Daily bias with swing 4 / 5 / 6 / 7.
+    Compare with the Daily candles and the Daily bias on TradingView (to find why a day is tinted there and not here)."""
+    a = res.get("agg", {}).get("d")
+    if not a or not a.keys:
+        return
+    a14 = atr_series(a.h, a.l, a.c, 14)
+    a100 = atr_series(a.h, a.l, a.c, 100)
+    ser = {n: htf_bias_series(a.h, a.l, a.c, n) for n in (4, 5, 6, 7)}
+    auto = bias_series_mode(a.h, a.l, a.c, DAILY_SWING, 5)
+    sym = {1: "BULL", -1: "BEAR", 0: "none"}
+    print("--- Daily candles (17:00 New York day) and the Daily bias that applies DURING that day (uses candles before it) ---")
+    print("    " + (DAILY_NOTE or "Daily history: built from 1H candles only") + "  (%d Daily candles in total)" % len(a.keys))
+    print("    day starts (UTC)     open     high      low    close   ATR14/100 | picked | swing4 swing5 swing6 swing7")
+    n = len(a.keys)
+    for t in range(max(0, n - days), n):
+        st_ = bucket_start_ts("d", a.keys[t])
+        x14 = a14[t - 1] if t >= 1 else None
+        x100 = a100[t - 1] if t >= 1 else None
+        r = ("%.2f" % (x14 / x100)) if (x14 and x100) else " -- "
+        b, e, ln = auto[t]
+        print("    %s  %8.2f %8.2f %8.2f %8.2f   %s     | %s/%d | %s" % (
+            dt.datetime.fromtimestamp(st_, tz=dt.timezone.utc).strftime("%Y-%m-%d %H:%M"),
+            a.o[t], a.h[t], a.l[t], a.c[t], r, sym[b], ln,
+            "  ".join("%-6s" % sym[ser[k][t][0]] for k in (4, 5, 6, 7))))
+
+
 def print_bias_history(tf, res):
     """Week by week: share of candles where Daily / 4H / trade bias was Bullish (B), Bearish (R) or none (-).
     Compare with TradingView (tick 'Tint the chart by trade bias': green = buy only, red = sell only, none = no trade)."""
@@ -1629,6 +1726,8 @@ def print_report(tf, res, bars):
     for i in sorted(near, key=lambda i: -vt[i]):
         print("   %.2f - %.2f   (%d touches)" % (vb[i], vt[i], vc[i]))
     loaded_d = (time.time() - res["chart"].t[0]) / 86400.0
+    if tf == 60:
+        print_daily_debug(res)
     if tf in (15, 60):
         print_bias_history(tf, res)
     print("--- trades in the last %d days (candles loaded: %d days, test window setting: %d) - compare with the triangles on TradingView ---"
