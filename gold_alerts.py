@@ -96,11 +96,11 @@ M15_SWING = 2                      # swing length of the 15m bias (Manual mode)
 # ---- 2) Zones (KD logic)
 PIP_SIZE = 0.1                     # XAU on OANDA: 1 pip = $0.10  (100 pips = $10)
 WICK_ZONES = True                  # False = body rejection on S/R (KD), True = weak / wick rejection
-PV_MODE = "Automatic"              # zone pivots: "Manual" = LEFT/RIGHT bars below | "Automatic" = test 2/2, 3/3, 4/4, 5/5 and keep the best win rate
+PV_MODE = "Manual"              # zone pivots: "Manual" = LEFT/RIGHT bars below | "Automatic" = test 2/2, 3/3, 4/4, 5/5 and keep the best win rate
 AUTO_DAILY = True                  # Automatic: do the 4-way test ONCE A DAY, keep the winner all day and send the result on Telegram
 AUTO_HOUR = 6                      # the daily test runs on the first check after this hour (your time, DISPLAY_UTC_OFFSET_HOURS)
-LEFT_BARS = 4
-RIGHT_BARS = 4
+LEFT_BARS = 5
+RIGHT_BARS = 5
 AUTO_MIN_TR = 5                    # Automatic pivots: minimum closed trades for a setting to count
 MIN_TOUCHES = 1
 SPACING_HRS = 4.0
@@ -135,7 +135,7 @@ EN_HAM_AUTO = True            # Hammer / Shooting star: the bias picks the candl
 # ---- 4) Trade
 TEST_DAYS = 180
 SL_PIPS = 100.0
-TP1_PIPS = 150.0
+TP1_PIPS = 100.0
 BE_PIPS = 100.0
 BE_MOVE = False
 TP_PIPS = 300.0                    # minimum TP on 15m / 30m (1:3 with SL 100)
