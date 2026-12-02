@@ -41,6 +41,21 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Load ALL repository variables (so any setting in gold_alerts.py can be changed from GitHub)
+        env:
+          VARS_JSON: ${{ toJSON(vars) }}
+        run: |
+          python - <<'EOF'
+          import json, os, re
+          data = json.loads(os.environ.get("VARS_JSON") or "{}")
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              for k, v in data.items():
+                  v = str(v)
+                  if k == "DATA_SOURCE" or not re.fullmatch(r"[A-Z_0-9]+", k) or "\n" in v:
+                      continue
+                  f.write("%s=%s\n" % (k, v))
+          EOF
+
       - name: Restore last-alert memory
         uses: actions/cache/restore@v4
         with:
