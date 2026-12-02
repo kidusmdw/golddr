@@ -105,6 +105,7 @@ AUTO_MIN_TR = 5                    # Automatic pivots: minimum closed trades for
 MIN_TOUCHES = 1
 SPACING_HRS = 4.0
 WINDOW_DAYS = 180
+MATCH_TV_CHART = True   # zones only from candles that exist on that timeframe's chart (same as TradingView)
 MAX_PIPS_HTF = 100.0
 MAX_PIPS_MID = 50.0                # used for 15m and 30m charts
 MAX_PIPS_LOW = 15.0
@@ -153,7 +154,7 @@ MAX_TRADE_BARS = 200
 
 # ---- Any setting above can be changed WITHOUT editing this file: set an environment variable with the same name
 # (on GitHub: repo Settings > Secrets and variables > Actions > Variables tab > New repository variable).
-_TUNABLE = ["SWING_MODE", "COUNTER_TRADES", "USE_4H15", "USE_4H_ONLY", "USE_15_ONLY", "PV_MODE", "AUTO_DAILY", "AUTO_HOUR", "AUTO_MIN_TR", "EN_DR_SS", "EN_DR_ENG", "DAILY_SWING", "H4_SWING", "M15_SWING", "USE_BIAS", "BIAS_RULE", "WICK_ZONES", "LEFT_BARS", "RIGHT_BARS",
+_TUNABLE = ["MATCH_TV_CHART", "SWING_MODE", "COUNTER_TRADES", "USE_4H15", "USE_4H_ONLY", "USE_15_ONLY", "PV_MODE", "AUTO_DAILY", "AUTO_HOUR", "AUTO_MIN_TR", "EN_DR_SS", "EN_DR_ENG", "DAILY_SWING", "H4_SWING", "M15_SWING", "USE_BIAS", "BIAS_RULE", "WICK_ZONES", "LEFT_BARS", "RIGHT_BARS",
             "MIN_TOUCHES", "SPACING_HRS", "WINDOW_DAYS", "MAX_PIPS_MID", "MERGE_PIPS", "WICK_PCT", "INC_ENGULF",
             "TOL_PIPS", "SWEEP_PIPS", "MIN_GAP", "MAX_GAP", "MUST_LEAVE", "CHAIN_REJ", "EN_SINGLE", "EN_DOUBLE",
             "EN_ENGULF", "EN_DOJI", "EN_HAMMER", "EN_STAR", "EN_HAM_AUTO", "EN_INV_HAM", "EN_INV_SELL", "SL_1H", "SL_2H", "SL_4H", "TP_1H", "TP_2H", "TP_4H", "PTS_A", "PTS_B", "PTS_C", "PTS_D", "PTS_E", "THR_APLUS", "THR_A", "THR_BPLUS", "THR_B", "THR_CPLUS", "SL_PIPS", "TP1_PIPS", "BE_PIPS", "BE_MOVE", "TP_PIPS",
@@ -372,6 +373,7 @@ def resample(bars, period, now):
     return [b for b in out if b[0] + period <= now]
 
 
+EXTRA = {}        # extra downloaded candle series, e.g. EXTRA[30] = real 30m candles
 LIVE_BAR = None   # the 15m candle that is still forming (used only to notice SL / TP hits a little earlier)
 
 
@@ -396,6 +398,21 @@ def fetch_all(now):
             LIVE_BAR = b15[-1] if (b15 and b15[-1][0] + 900 > now) else None
             b15 = drop_open(b15, 900, now)
             b1h = drop_open(b1h, 3600, now)
+            # 30m chart: use real 30m candles (longer history than 15m candles resampled), like the TradingView 30m chart
+            EXTRA.pop(30, None)
+            if MATCH_TV_CHART and 30 in TIMEFRAMES:
+                try:
+                    if DATA_SOURCE == "twelvedata":
+                        b30 = fetch_twelve(TWELVE_SYMBOL, "30min", 5000, key)
+                    elif DATA_SOURCE == "tradingview":
+                        b30 = fetch_tradingview(30, 5000, now)
+                    else:
+                        b30 = fetch_yahoo(YAHOO_SYMBOL, "30m", "60d")
+                    b30 = drop_open(b30, 1800, now)
+                    if len(b30) >= 200:
+                        EXTRA[30] = b30
+                except Exception as e:  # noqa
+                    log("30m download failed, using 15m candles instead: %s" % e)
             if len(b15) < 200 or len(b1h) < 200:
                 raise RuntimeError("not enough data (15m: %d bars, 1h: %d bars)" % (len(b15), len(b1h)))
             return b15, b1h
@@ -1049,6 +1066,10 @@ def build_zones(chart, agg, last_idx, now, tf_min, left, right):
             ph = pivot_high(sh, p, left, right)
             pl = pivot_low(sl_, p, left, right)
             idx = last_idx[kind].get(a.keys[t], -1)
+            if MATCH_TV_CHART and idx < 0:
+                # TradingView only sees 4H / Daily / Weekly pivots on candles that exist on the chart,
+                # so a pivot that lies before the first chart candle is not a zone there either
+                continue
             ev_time = chart.t[idx] if idx >= 0 else a.last_t[t] + 3600 - tf_sec
             if ph is not None:
                 events.append((ev_time, order, idx, ph))
@@ -1287,6 +1308,8 @@ def chart_bars_for(tf_min, b15, now, b1h=None):
     if tf_min == 15:
         return b15
     if tf_min < 60:
+        if tf_min in EXTRA:
+            return EXTRA[tf_min]
         return resample(b15, tf_min * 60, now)
     if b1h is None:
         b1h = resample(b15, 3600, now)
