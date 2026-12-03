@@ -6,7 +6,7 @@ GoldDR -> Telegram alerts   (free, no TradingView plan needed, standard library 
 What it does
   Re-implements your GoldDR Pine script (KD S/R zones, Daily + 4H bias, entry candles on S/R,
   SL / TP1 / TP plan) and sends a Telegram message to your phone when a NEW entry candle closes
-  on the 15m and/or 30m chart.
+  on the 15m chart.
 
 SETUP (5 minutes)
   1. Install Python 3.9 or newer (python.org). Nothing else to install.
@@ -76,7 +76,7 @@ WAIT_CANDLE_SEC = 45               # at a candle close, wait up to this long for
 OPEN_NOTICE = True                 # send a message when the market opens after the weekend (also proves the program is running)
 OPEN_GAP_HRS = 1.0                 # a gap this long between candles = the market was closed (daily break, weekend or holiday)
 OPEN_WINDOW_HRS = 3.0              # only announce an opening that happened in the last N hours
-TIMEFRAMES = [15, 30, 60, 120, 240]   # chart timeframes to watch (minutes): 15, 30, 60 (1H), 120 (2H), 240 (4H)
+TIMEFRAMES = [15]                 # chart timeframes to watch (minutes). Only 15m entries are sent. (Others: 30, 60 = 1H, 120 = 2H, 240 = 4H)
 CHECK_DELAY_SEC = 25               # wait this long after a candle closes before reading the data
 DISPLAY_UTC_OFFSET_HOURS = 3       # times shown in the messages (UTC+3 = Addis Ababa)
 MAX_CATCHUP_BARS = int(os.environ.get("MAX_CATCHUP_BARS", "3"))               # after downtime: still alert for signals of the last N closed candles
@@ -130,7 +130,7 @@ EN_DR_SS = True                    # Double rejection + Shooting star (SELL)
 EN_DR_ENG = True                   # Double rejection + Bullish engulf (BUY)
 EN_INV_HAM = False             # Inverted hammer: BUY, long upper wick after a bearish candle
 EN_INV_SELL = True             # Inverted hammer (SELL): same candle, taken as a SELL (to test which way works better)
-EN_HAM_AUTO = False            # Hammer / Shooting star: the bias picks the candle (works also when USE_BIAS is False)
+EN_HAM_AUTO = False           # Hammer / Shooting star: the bias picks the candle (works also when USE_BIAS is False)
 
 # ---- 4) Trade
 TEST_DAYS = 180
@@ -147,7 +147,7 @@ PTS_A, PTS_B, PTS_C, PTS_D, PTS_E = 1, 2, 1, 2, 1
 THR_APLUS, THR_A, THR_BPLUS, THR_B, THR_CPLUS = 5, 4, 3, 2, 1
 EXTEND_TP = True
 TP_MAX_PIPS = 4000.0
-TP_BUF_PIPS = 0.0
+TP_BUF_PIPS = 0.0                 # keep the TP this far before the next zone (same as the Pine input)
 BLOCK_SKIP = False
 ONE_AT_A_TIME = True
 MAX_TRADE_BARS = 200
@@ -1403,7 +1403,7 @@ def build_open_message(open_t, res, last_close):
     if any_bias_on():
         lines.append("Bias: Daily %s / 4H %s%s" % (bias_word(d), bias_word(h), _m15_txt(res)))
         lines.append("Trade bias: %s" % {1: "BUY only", -1: "SELL only", 0: "NO TRADE (wait)"}[tb])
-    lines.append("Watching 15m and 30m. I will message you when a possible entry candle closes.")
+    lines.append("Watching %s. I will message you when a possible entry candle closes." % " and ".join(tf_name(t) for t in TIMEFRAMES))
     return "\n".join(lines)
 
 
@@ -1564,10 +1564,16 @@ def run_cycle(state, send=True):
     now, b15, b1h = fetch_fresh(time.time())
     sent = 0
     res15 = None
-    day_key = auto_day_key(now)
-    do_auto = PV_MODE == "Automatic" and AUTO_DAILY and state.get("pv_day") != day_key
-    picks = []
     pv_pick = state.setdefault("pv_pick", {})
+    # Market open (first candle after the daily break / weekend / holiday): announce it, then run the pivot check right after it
+    open_t = find_market_open(b15) if (OPEN_NOTICE or AUTO_DAILY) else None
+    recent_open = open_t is not None and now - open_t <= OPEN_WINDOW_HRS * 3600
+    open_due = OPEN_NOTICE and recent_open and open_t > state.get("open_notified", 0)
+    pv_due = AUTO_DAILY and recent_open and open_t > state.get("pv_open", 0)
+    need_pick = any(str(t) not in pv_pick for t in TIMEFRAMES)     # first run: pick silently so the alerts have a setting
+    do_auto = PV_MODE == "Automatic" and AUTO_DAILY and (pv_due or need_pick)
+    send_pv = do_auto and pv_due
+    picks = []
     for tf in TIMEFRAMES:
         bars = chart_bars_for(tf, b15, now, b1h)
         res = analyze(bars, b1h, tf, now, b15, pick=pv_pick.get(str(tf)), force_auto=do_auto)
@@ -1595,24 +1601,23 @@ def run_cycle(state, send=True):
             log("%s: candle %s closed, no entry." % (tf_name(tf), fmt_time(last_t)))
         state[str(tf)] = max(prev, last_t)
     sent += follow_trades(state, b15, now, send)
+    if OPEN_NOTICE and res15 is not None and open_t is not None and open_t > state.get("open_notified", 0):
+        if open_due:
+            msg = build_open_message(open_t, res15, b15[-1][4])
+            log("MARKET OPEN:\n%s" % msg)
+            if send:
+                send_telegram(msg)
+        state["open_notified"] = open_t
     if do_auto and picks:
         msg = build_auto_message(picks)
         log("DAILY PIVOT CHECK:\n%s" % msg)
-        state["pv_day"] = day_key
-        if send:
-            try:
-                send_telegram(msg)
-            except Exception as e:  # noqa
-                log("could not send the daily pivot message: %s" % e)
-    if OPEN_NOTICE and res15 is not None:
-        open_t = find_market_open(b15)
-        if open_t is not None and open_t > state.get("open_notified", 0):
-            if now - open_t <= OPEN_WINDOW_HRS * 3600:
-                msg = build_open_message(open_t, res15, b15[-1][4])
-                log("MARKET OPEN:\n%s" % msg)
-                if send:
+        if send_pv:
+            state["pv_open"] = open_t
+            if send:
+                try:
                     send_telegram(msg)
-            state["open_notified"] = open_t
+                except Exception as e:  # noqa
+                    log("could not send the daily pivot message: %s" % e)
     save_state(state)
     return sent
 
