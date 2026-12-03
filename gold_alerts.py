@@ -1395,6 +1395,16 @@ def find_market_open(b15):
     return None
 
 
+def entry_candles_txt():
+    """Names of the entry candles that are switched on (same names as on the TradingView chart / in the alerts)."""
+    names = [("Single rejection", EN_SINGLE), ("Double rejection", EN_DOUBLE), ("Engulf", EN_ENGULF), ("Doji", EN_DOJI),
+             ("Hammer", EN_HAMMER), ("Shooting star", EN_STAR), ("Double rejection + Shooting star", EN_DR_SS),
+             ("Double rejection + Bullish engulf", EN_DR_ENG), ("Inverted hammer (BUY)", EN_INV_HAM),
+             ("Inverted hammer (SELL)", EN_INV_SELL), ("Hammer / Shooting star (auto)", EN_HAM_AUTO)]
+    on = [n for n, f in names if f]
+    return ", ".join(on) if on else "none"
+
+
 def build_open_message(open_t, res, last_close):
     d, h, tb = res["bias"]
     lines = ["🟢 XAUUSD market is open",
@@ -1403,6 +1413,7 @@ def build_open_message(open_t, res, last_close):
     if any_bias_on():
         lines.append("Bias: Daily %s / 4H %s%s" % (bias_word(d), bias_word(h), _m15_txt(res)))
         lines.append("Trade bias: %s" % {1: "BUY only", -1: "SELL only", 0: "NO TRADE (wait)"}[tb])
+    lines.append("Entry candles: %s" % entry_candles_txt())
     lines.append("Watching %s. I will message you when a possible entry candle closes." % " and ".join(tf_name(t) for t in TIMEFRAMES))
     return "\n".join(lines)
 
