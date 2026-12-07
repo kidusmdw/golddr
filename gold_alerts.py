@@ -302,11 +302,14 @@ def fetch_tradingview(interval_min, n_bars, now):
     try:
         try:
             from tvDatafeed import TvDatafeed, Interval
-        except ImportError:
-            from tvdatafeed import TvDatafeed, Interval
+        except ImportError as e1:
+            try:
+                from tvdatafeed import TvDatafeed, Interval
+            except ImportError as e2:
+                raise ImportError("import tvDatafeed: %s | import tvdatafeed: %s" % (e1, e2))
     except ImportError as e:
         raise RuntimeError("tvdatafeed import problem (%s). If it is not installed, run:  python3 -m pip install --upgrade "
-                           "git+https://github.com/rongardF/tvdatafeed.git" % e)
+                           "git+https://github.com/rongardF/tvdatafeed.git  (or: pip install tvdatafeed-enhanced)" % e)
     if False:
         raise RuntimeError("tvdatafeed is not installed. Run:  pip install --upgrade "
                            "git+https://github.com/rongardF/tvdatafeed.git")
