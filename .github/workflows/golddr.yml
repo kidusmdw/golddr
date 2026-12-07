@@ -84,6 +84,21 @@ jobs:
               echo "::warning::GitHub install of tvdatafeed failed, using PyPI package tvdatafeed-enhanced instead"
               pip install tvdatafeed-enhanced
             fi
+            # show right here which module name works (and the real error if none does)
+            python - <<'PYEOF'
+          import importlib, sys, traceback
+          for name in ("tvDatafeed", "tvdatafeed"):
+              try:
+                  m = importlib.import_module(name)
+                  print("tvdatafeed import OK as '%s'" % name, getattr(m, "__file__", ""))
+                  break
+              except Exception:
+                  print("import %s failed:" % name)
+                  traceback.print_exc()
+          else:
+              print("::error::no TradingView feed package could be imported (see the traceback above)")
+              sys.exit(1)
+          PYEOF
           fi
 
       - name: Send Telegram test message
