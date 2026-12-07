@@ -73,16 +73,12 @@ jobs:
         run: |
           pip install certifi
           if [ "$DATA_SOURCE" = "tradingview" ]; then
-            ok=0
-            # GitHub sometimes refuses a clone for a moment: try the pinned package 3 times
-            for i in 1 2 3; do
-              if pip install "git+https://github.com/rongardF/tvdatafeed.git@e6f6aaa7de439ac6e454d9b26d2760ded8dc4923"; then ok=1; break; fi
-              echo "tvdatafeed install attempt $i failed, waiting..."; sleep $((i * 10))
-            done
-            # last resort: the same TradingView feed from PyPI (different package name, same 'tvDatafeed' import)
-            if [ "$ok" != "1" ]; then
-              echo "::warning::GitHub install of tvdatafeed failed, using PyPI package tvdatafeed-enhanced instead"
-              pip install tvdatafeed-enhanced
+            # The GitHub copy (rongardF/tvdatafeed) refuses clones now, so the PyPI release is used.
+            # websocket-client is listed because that package imports it but does not declare it.
+            pip install tvdatafeed-enhanced websocket-client
+            if ! python -c "from tvDatafeed import TvDatafeed, Interval" 2>/dev/null; then
+              echo "::warning::PyPI tvdatafeed-enhanced could not be imported, trying the GitHub copy"
+              pip install "git+https://github.com/rongardF/tvdatafeed.git@e6f6aaa7de439ac6e454d9b26d2760ded8dc4923" || true
             fi
             # show right here which module name works (and the real error if none does)
             python - <<'PYEOF'
@@ -90,7 +86,7 @@ jobs:
           for name in ("tvDatafeed", "tvdatafeed"):
               try:
                   m = importlib.import_module(name)
-                  print("tvdatafeed import OK as '%s'" % name, getattr(m, "__file__", ""))
+                  print("TradingView feed import OK as '%s'" % name, getattr(m, "__file__", ""))
                   break
               except Exception:
                   print("import %s failed:" % name)
