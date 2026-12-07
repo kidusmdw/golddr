@@ -71,10 +71,19 @@ jobs:
 
       - name: Install packages
         run: |
+          pip install certifi
           if [ "$DATA_SOURCE" = "tradingview" ]; then
-            pip install certifi "git+https://github.com/rongardF/tvdatafeed.git@e6f6aaa7de439ac6e454d9b26d2760ded8dc4923"
-          else
-            pip install certifi
+            ok=0
+            # GitHub sometimes refuses a clone for a moment: try the pinned package 3 times
+            for i in 1 2 3; do
+              if pip install "git+https://github.com/rongardF/tvdatafeed.git@e6f6aaa7de439ac6e454d9b26d2760ded8dc4923"; then ok=1; break; fi
+              echo "tvdatafeed install attempt $i failed, waiting..."; sleep $((i * 10))
+            done
+            # last resort: the same TradingView feed from PyPI (different package name, same 'tvDatafeed' import)
+            if [ "$ok" != "1" ]; then
+              echo "::warning::GitHub install of tvdatafeed failed, using PyPI package tvdatafeed-enhanced instead"
+              pip install tvdatafeed-enhanced
+            fi
           fi
 
       - name: Send Telegram test message
